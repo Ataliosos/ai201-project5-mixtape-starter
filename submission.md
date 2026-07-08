@@ -58,3 +58,34 @@ Before starting bug fixes, I noticed that each issue maps directly to a service 
 - Issue #3 maps to `search_service.py`
 - Issue #4 maps to `notification_service.py`
 - Issue #5 maps to `playlist_service.py`
+
+## Navigation Notes
+
+Before fixing any bugs, I explored the project architecture to understand how requests move through the application.
+
+I first reviewed the database models in `models.py` to understand how users, songs, playlists, notifications, and listening activity are related.
+
+Next, I traced one complete feature from a route into the service layer. I followed the song rating feature from `routes/songs.py` into `notification_service.py` to understand how routes delegate business logic to service functions.
+
+This exploration gave me confidence that the bugs would most likely be found inside the service layer rather than the route handlers, matching the project documentation.
+
+## Issue #3 — The same song keeps showing up twice in search
+
+### How I reproduced it
+I reproduced the issue by focusing on the song search feature and running the existing search tests with `pytest tests/test_search.py`. The reported issue involved duplicate songs appearing in search results, especially for songs connected to multiple related records.
+
+### How I found the root cause
+I started in `routes/songs.py` because the issue was about song search. The search route is `GET /songs/search`, and it calls `search_songs(query)` from `services/search_service.py`. In `search_service.py`, I found that the search query was using an `outerjoin` with the `song_tags` table even though the filter only searched `Song.title` and `Song.artist`. That made me confident the join was unnecessary and likely causing duplicate result rows.
+
+### Root cause
+The root cause was the unnecessary join to `song_tags` in `search_songs()`. If a song had multiple tags, the database join could produce multiple rows for the same song. Since the search function returned every row from the query, the same song could appear more than once. This bug only appeared under the condition that a matching song had multiple tag records.
+
+### Fix and side-effect check
+I removed the unnecessary `outerjoin(song_tags, Song.id == song_tags.c.song_id)` from the search query. The search feature only checks song title and artist, so removing the join keeps the intended search behavior while preventing duplicate rows.
+
+As a side-effect check, I ran:
+
+`pytest tests/test_search.py`
+
+All 5 search tests passed, confirming that title and artist search still worked and duplicate search results were prevented.
+
