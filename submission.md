@@ -89,3 +89,29 @@ As a side-effect check, I ran:
 
 All 5 search tests passed, confirming that title and artist search still worked and duplicate search results were prevented.
 
+
+## Issue #5 — The last song in a playlist never shows up
+
+### How I reproduced it
+I reproduced the issue by running the playlist tests with `pytest tests/test_playlists.py` and reviewing the playlist endpoint flow. The issue appeared when retrieving the songs for a playlist: the returned list was missing the final song even though the database query found the playlist's songs.
+
+### How I found the root cause
+I started in `routes/playlists.py` because the bug was about viewing songs in a playlist. The route `GET /playlists/<playlist_id>/songs` calls `get_playlist_songs(playlist_id)` from `services/playlist_service.py`. In that service function, I followed the query that retrieves songs ordered by playlist position. The query itself returned the songs, but the return statement used `songs[:-1]`, which made me confident the final item was being removed after the query.
+
+### Root cause
+The root cause was an incorrect list slice in `get_playlist_songs()`. The code used `songs[:-1]`, which means "return every song except the last one." Because of that, any playlist with multiple songs always dropped the final song before converting the results to dictionaries.
+
+### Fix and side-effect check
+I changed the return statement from:
+
+`return [song.to_dict() for song in songs[:-1]]`
+
+to:
+
+`return [song.to_dict() for song in songs]`
+
+This fixes the bug because the service now returns the full ordered playlist instead of excluding the last item. As a side-effect check, I ran:
+
+`pytest tests/test_playlists.py`
+
+The playlist tests passed, confirming that playlist retrieval still works and the final song is included.
