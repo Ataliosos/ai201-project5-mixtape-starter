@@ -115,3 +115,59 @@ This fixes the bug because the service now returns the full ordered playlist ins
 `pytest tests/test_playlists.py`
 
 The playlist tests passed, confirming that playlist retrieval still works and the final song is included.
+
+I ran pytest tests/. Search and playlist tests passed, and the only failing test was an existing unrelated streak test for Issue #1. Since Bug #2 changed only feed_service.py and the failing test is in streak_service.py, this confirmed the feed fix did not break the tested playlist or search behavior.
+
+## Issue #2 — Friends Listening Now shows people from yesterday
+
+### How I reproduced it
+I reproduced the issue by tracing the Friends Listening Now feature and reviewing the seeded listening events in `seed_data.py`. The seed data includes recent events from a few minutes ago and older events starting at 2 hours ago, with a comment saying older events should not appear in "listening now" after the fix.
+
+### How I found the root cause
+I started in `routes/feed.py` because the bug was about the feed. The route `GET /feed/<user_id>/listening-now` calls `get_friends_listening_now(user_id)` from `services/feed_service.py`. In that service, I found that `RECENT_THRESHOLD` was set to `timedelta(hours=24)`. I then checked `seed_data.py` and saw that older events were created with timestamps like `now - timedelta(hours=2 + i * 8)`, which meant some older events were still inside the 24-hour window.
+
+### Root cause
+The root cause was that `get_friends_listening_now()` defined "recent" as the last 24 hours. That window was too wide for a feature called "Listening Now." Because the cutoff was `datetime.now(timezone.utc) - timedelta(hours=24)`, users who listened several hours ago or yesterday could still appear in the feed. The intended behavior is to show only very recent listening activity.
+
+### Fix and side-effect check
+I changed `RECENT_THRESHOLD` from `timedelta(hours=24)` to `timedelta(minutes=30)`. This makes the feed show only friends who listened recently enough to reasonably count as "listening now."
+
+As a side-effect check, I ran:
+
+`pytest tests/`
+
+The search and playlist tests passed. The only failing test was an existing unrelated streak test for Issue #1 in `streak_service.py`, which was not affected by my change to `feed_service.py`. This confirmed that my feed change did not break the tested search or playlist behavior.
+
+## Issue #1 — My listening streak keeps resetting
+
+### How I reproduced it
+I reproduced the issue by running the streak tests with `pytest tests/test_streaks.py`. The failing test simulated a user listening on Saturday and then again on Sunday. The expected behavior was for the listening streak to increase from 1 to 2, but the streak reset instead.
+
+### How I found the root cause
+I started by reading `routes/users.py` to understand how listening streaks were accessed, then traced the logic into `services/streak_service.py`. Inside `update_listening_streak()`, I examined the conditions that determine whether a streak increments or resets. I found a conditional check that treated Sundays differently from every other day.
+
+### Root cause
+The root cause was the condition:
+
+```python
+elif days_since_last == 1 and today.weekday() != 6:
+
+## Issue #4 — Rating a song does not notify the original sharer
+
+### How I reproduced it
+I reproduced the issue by tracing the song rating flow from `routes/songs.py`. The route `POST /songs/<song_id>/rate` calls `rate_song(user_id, song_id, int(score))` from `services/notification_service.py`. The reported behavior was that users received notifications when someone added their song to a playlist, but not when someone rated their song.
+
+### How I found the root cause
+I compared the working notification path in `add_to_playlist()` with the rating path in `rate_song()`. In `add_to_playlist()`, the service checks whether the actor is different from the original song sharer and then calls `create_notification()`. In `rate_song()`, the rating was saved and committed, but there was no equivalent notification creation step.
+
+### Root cause
+The root cause was that `rate_song()` updated or created a `Rating` record but never created a `Notification` for the song's original sharer. The notification system existed and worked for playlist additions, but the rating code path did not use the same notification pattern.
+
+### Fix and side-effect check
+I added notification creation inside `rate_song()` after the rating is created or updated. The fix checks `if song.shared_by != user_id` so users do not receive notifications for rating their own songs.
+
+As a side-effect check, I ran:
+
+`pytest tests/`
+
+All 13 tests passed. I also checked that the existing playlist notification path was not changed, so adding rating notifications did not affect the working playlist notification behavior.
