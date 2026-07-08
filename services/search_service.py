@@ -24,6 +24,7 @@ def search_songs(query: str) -> list[dict]:
     """
     results = (
         db.session.query(Song)
+
         .filter(
             db.or_(
                 Song.title.ilike(f"%{query}%"),
